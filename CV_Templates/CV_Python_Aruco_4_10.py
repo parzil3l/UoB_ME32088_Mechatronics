@@ -1,8 +1,6 @@
 """
-This script detects ArUco markers and estimates their poses using camera calibration values.
-It displays the original image and the image with detected markers and their poses.
-It requires OpenCV 4.7 or newer, including OpenCV 5, and uses ArucoDetector and cv2.solvePnP
-(the older aruco.detectMarkers and aruco.estimatePoseSingleMarkers functions do not exist in OpenCV 5).
+This script detects ArUco markers and displays their IDs on the camera image.
+It requires OpenCV 4.7 or newer, including OpenCV 5, and uses ArucoDetector.
 
 @author: ioannisgeorgilas
 """
@@ -10,38 +8,21 @@ It requires OpenCV 4.7 or newer, including OpenCV 5, and uses ArucoDetector and 
 import cv2
 import cv2.aruco as aruco
 import logging
-import numpy as np
 import time # We will use this to ensure a steady processing rate
 
 logging.basicConfig(level=logging.INFO)
 
-# Load the camera calibration values
-camera_calibration = np.load('Sample_Calibration.npz')
-CM=camera_calibration['CM'] #camera matrix
-dist_coef=camera_calibration['dist_coef']# distortion coefficients from the camera
-logging.info("Loaded camera calibration from Sample_Calibration.npz")
-
 # Define the ArUco dictionary and parameters
-marker_size = 40 # the real size of the printed marker in mm
 aruco_dict = aruco.getPredefinedDictionary(aruco.DICT_4X4_50)
 parameters = aruco.DetectorParameters()
 detector = aruco.ArucoDetector(aruco_dict, parameters)
 
-# The 3D position (in mm) of the 4 corners of a marker, in the marker's own coordinate system (origin in the centre).
-# The order is the same as the corners returned by the detector: top-left, top-right, bottom-right, bottom-left
-half = marker_size / 2
-marker_points = np.array([[-half, half, 0], [half, half, 0], [half, -half, 0], [-half, -half, 0]], dtype=np.float32)
-
 # Define a processing rate in milliseconds (e.g., 0.25 means 4 frames per second).
 processing_period = 0.25
 
-# Create two OpenCV named windows
+# Create the camera window
 cv2.namedWindow("Frame", cv2.WINDOW_AUTOSIZE)
-cv2.namedWindow("Gray", cv2.WINDOW_AUTOSIZE)
 
-# Position the windows next to each other
-cv2.moveWindow("Gray", 640, 100)
-cv2.moveWindow("Frame", 0, 100)
 # Start capturing video
 cap = cv2.VideoCapture(0)
 if not cap.isOpened():
@@ -63,11 +44,14 @@ while True:
 
     # Convert frame to grayscale
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    cv2.imshow('Gray', gray)
 
     # Detect markers
     corners, ids, rejectedImgPoints = detector.detectMarkers(gray)
     marker_ids = tuple(sorted(int(marker_id) for marker_id in ids.flatten())) if ids is not None else ()
+    overlay_lines = [
+        f"Detected ArUco marker IDs: {marker_ids}" if marker_ids
+        else "No ArUco markers detected"
+    ]
     if marker_ids != last_logged_marker_ids:
         if marker_ids:
             logging.info("Detected ArUco marker IDs: %s", marker_ids)
@@ -75,24 +59,20 @@ while True:
             logging.info("No ArUco markers detected")
         last_logged_marker_ids = marker_ids
 
-    # If markers are detected
+    # Draw detected markers when present
     # (when nothing is detected ids is None in OpenCV 4 but an empty array in OpenCV 5, so we check the corners)
     if len(corners) > 0:
-        # Draw detected markers
         frame = aruco.drawDetectedMarkers(frame, corners, ids)
-
-        # Estimate the pose of each marker from its 4 detected corners
-        for ind, marker_id in enumerate(ids.flatten()):
-            ok, rvec, tvec = cv2.solvePnP(marker_points, corners[ind], CM, dist_coef, flags=cv2.SOLVEPNP_IPPE_SQUARE)
-            if ok:
-                # Draw axis for each marker (axis length 10 mm)
-                frame = cv2.drawFrameAxes(frame, CM, dist_coef, rvec, tvec, 10)
-                x, y, z = tvec[0][0], tvec[1][0], tvec[2][0]
-                print(f"ID {marker_id}: x={x:.1f} y={y:.1f} z={z:.1f} mm")
 
     # Add the frame rate to the image
     cv2.putText(frame, f"CAMERA FPS: {fps:.2f}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
     cv2.putText(frame, f"PROCESSING FPS: {1/processing_period:.2f}", (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+
+    # Show current marker detection output in the camera window
+    for line_index, line in enumerate(overlay_lines):
+        y_position = 90 + line_index * 25
+        cv2.putText(frame, line, (10, y_position), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 4)
+        cv2.putText(frame, line, (10, y_position), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
 
     # Display the resulting frame
     cv2.imshow('Frame', frame)
