@@ -17,6 +17,7 @@ pygame.display.set_caption("R2 Security Simulation")
 clock = pygame.time.Clock()
 font = pygame.font.SysFont(None, 25)
 small_font = pygame.font.SysFont(None, 20)
+large_font = pygame.font.SysFont(None, 65)
 
 ARENA = pygame.Rect(50, 50, 900, 600)
 
@@ -42,8 +43,8 @@ R2_RADIUS = 25
 
 r2_angle = 0
 
-ROTATION_SPEED = 45       # Scanning speed (degrees/second)
-TRACKING_SPEED = 120      # Tracking speed (degrees/second)
+ROTATION_SPEED = 45
+TRACKING_SPEED = 120
 
 FOV_ANGLE = 60
 DETECTION_RANGE = 250
@@ -51,14 +52,17 @@ DETECTION_RANGE = 250
 # R2 operating states
 SCANNING = "SCANNING"
 TRACKING = "TRACKING"
+CAPTURED = "CAPTURED"
 
 r2_state = SCANNING
+
+# Capture settings
+CAPTURE_TIME = 5.0
+capture_timer = 0.0
 
 # --------------------------------------------------
 # 3. WALLS
 # --------------------------------------------------
-
-# Each wall has two endpoints: [[x1, y1], [x2, y2]]
 
 walls = [
     [[450, 160], [450, 260]],
@@ -69,7 +73,6 @@ walls = [
 ENDPOINT_RADIUS = 10
 WALL_SELECT_DISTANCE = 10
 
-# Mouse interaction variables
 dragging_r1 = False
 
 active_wall = None
@@ -209,7 +212,7 @@ def segments_intersect(p1, p2, q1, q2):
     o1 = orientation(p1, p2, q1)
     o2 = orientation(p1, p2, q2)
     o3 = orientation(q1, q2, p1)
-    o4 = orientation(q1, q2, p2)
+    o4 = orientation(q1, p2, q2)
 
     if o1 != o2 and o3 != o4:
         return True
@@ -282,15 +285,12 @@ def track_target(target_angle, delta_time):
 
     global r2_angle
 
-    # Calculate shortest angular difference
     difference = (
         target_angle - r2_angle + 180
     ) % 360 - 180
 
-    # Maximum rotation this frame
     max_rotation = TRACKING_SPEED * delta_time
 
-    # Rotate towards target without overshooting
     if abs(difference) <= max_rotation:
 
         r2_angle = target_angle
@@ -367,7 +367,6 @@ def draw_walls():
             thickness
         )
 
-        # Draw draggable endpoints
         for endpoint in wall:
 
             pygame.draw.circle(
@@ -400,7 +399,12 @@ def draw_line_of_sight(visible):
 
 def draw_robots(detected):
 
-    r1_colour = GREEN if detected else BLUE
+    if r2_state == CAPTURED:
+        r1_colour = RED
+    elif detected:
+        r1_colour = GREEN
+    else:
+        r1_colour = BLUE
 
     pygame.draw.circle(
         screen,
@@ -416,7 +420,6 @@ def draw_robots(detected):
         R2_RADIUS
     )
 
-    # R2 heading direction
     heading_angle = math.radians(r2_angle)
 
     heading_end = (
@@ -431,6 +434,86 @@ def draw_robots(detected):
         heading_end,
         3
     )
+
+
+def draw_capture_timer():
+
+    if r2_state == TRACKING:
+
+        remaining_time = max(
+            0,
+            CAPTURE_TIME - capture_timer
+        )
+
+        draw_text(
+            f"CAPTURE IN: {remaining_time:.1f}s",
+            60,
+            40,
+            YELLOW
+        )
+
+        # Timer progress bar
+        bar_x = 300
+        bar_y = 42
+        bar_width = 300
+        bar_height = 15
+
+        pygame.draw.rect(
+            screen,
+            DARK_GREY,
+            (bar_x, bar_y, bar_width, bar_height)
+        )
+
+        progress = capture_timer / CAPTURE_TIME
+
+        pygame.draw.rect(
+            screen,
+            YELLOW,
+            (
+                bar_x,
+                bar_y,
+                int(bar_width * progress),
+                bar_height
+            )
+        )
+
+
+def draw_captured_message():
+
+    if r2_state == CAPTURED:
+
+        overlay = pygame.Surface(
+            (WIDTH, HEIGHT),
+            pygame.SRCALPHA
+        )
+
+        overlay.fill((0, 0, 0, 160))
+
+        screen.blit(overlay, (0, 0))
+
+        message = large_font.render(
+            "R1 CAPTURED",
+            True,
+            RED
+        )
+
+        message_rect = message.get_rect(
+            center=(WIDTH // 2, HEIGHT // 2)
+        )
+
+        screen.blit(message, message_rect)
+
+        subtitle = font.render(
+            "Security system activated",
+            True,
+            WHITE
+        )
+
+        subtitle_rect = subtitle.get_rect(
+            center=(WIDTH // 2, HEIGHT // 2 + 55)
+        )
+
+        screen.blit(subtitle, subtitle_rect)
 
 
 def draw_information(detected, distance, angle_difference, visible):
@@ -523,7 +606,6 @@ while running:
 
             if event.button == 1:
 
-                # Select R1 first
                 distance_to_r1 = distance_between_points(
                     mouse_position,
                     R1_POSITION
@@ -535,7 +617,6 @@ while running:
 
                 else:
 
-                    # Select wall endpoint
                     endpoint_selection = find_wall_endpoint(
                         mouse_position
                     )
@@ -548,7 +629,6 @@ while running:
 
                     else:
 
-                        # Select wall body
                         wall_selection = find_wall_body(
                             mouse_position
                         )
@@ -565,7 +645,6 @@ while running:
                             active_endpoint = None
                             dragging_wall = False
 
-            # Right-click to delete a wall
             if event.button == 3:
 
                 endpoint_selection = find_wall_endpoint(
@@ -601,7 +680,6 @@ while running:
 
             elif active_wall is not None and active_endpoint is not None:
 
-                # Move individual endpoint
                 walls[active_wall][active_endpoint] = [
                     max(ARENA.left, min(mouse_position[0], ARENA.right)),
                     max(ARENA.top, min(mouse_position[1], ARENA.bottom))
@@ -609,7 +687,6 @@ while running:
 
             elif dragging_wall and active_wall is not None:
 
-                # Move entire wall
                 dx = mouse_position[0] - previous_mouse_position[0]
                 dy = mouse_position[1] - previous_mouse_position[1]
 
@@ -642,39 +719,50 @@ while running:
     # R2 SCANNING AND TRACKING
     # --------------------------------------------------
 
-    distance, target_angle, angle_difference, visible = get_target_info()
+    if r2_state != CAPTURED:
 
-    if r2_state == SCANNING:
-
-        # Rotate continuously while searching
-        r2_angle += ROTATION_SPEED * delta_time
-        r2_angle %= 360
-
-        # Recalculate after rotation
         distance, target_angle, angle_difference, visible = get_target_info()
 
-        within_range = distance <= DETECTION_RANGE
+        if r2_state == SCANNING:
 
-        within_fov = abs(angle_difference) <= FOV_ANGLE / 2
+            # Rotate continuously while searching
+            r2_angle += ROTATION_SPEED * delta_time
+            r2_angle %= 360
 
-        # Acquire R1 if all conditions are met
-        if within_range and within_fov and visible:
+            distance, target_angle, angle_difference, visible = get_target_info()
 
-            r2_state = TRACKING
+            within_range = distance <= DETECTION_RANGE
+            within_fov = abs(angle_difference) <= FOV_ANGLE / 2
 
-    elif r2_state == TRACKING:
+            # Acquire R1
+            if within_range and within_fov and visible:
 
-        within_range = distance <= DETECTION_RANGE
+                r2_state = TRACKING
+                capture_timer = 0.0
 
-        # Lose target if it is blocked or out of range
-        if not within_range or not visible:
+        elif r2_state == TRACKING:
 
-            r2_state = SCANNING
+            within_range = distance <= DETECTION_RANGE
 
-        else:
+            # Lose target if blocked or out of range
+            if not within_range or not visible:
 
-            # Gradually turn towards R1
-            track_target(target_angle, delta_time)
+                r2_state = SCANNING
+                capture_timer = 0.0
+
+            else:
+
+                # Continue tracking R1
+                track_target(target_angle, delta_time)
+
+                # Increase continuous detection timer
+                capture_timer += delta_time
+
+                # Capture R1 after five seconds
+                if capture_timer >= CAPTURE_TIME:
+
+                    capture_timer = CAPTURE_TIME
+                    r2_state = CAPTURED
 
     # --------------------------------------------------
     # FINAL DETECTION STATUS
@@ -682,14 +770,13 @@ while running:
 
     distance, target_angle, angle_difference, visible = get_target_info()
 
-    if r2_state == TRACKING:
+    if r2_state == TRACKING or r2_state == CAPTURED:
 
         detected = True
 
     else:
 
         within_range = distance <= DETECTION_RANGE
-
         within_fov = abs(angle_difference) <= FOV_ANGLE / 2
 
         detected = within_range and within_fov and visible
@@ -715,12 +802,16 @@ while running:
 
     draw_robots(detected)
 
+    draw_capture_timer()
+
     draw_information(
         detected,
         distance,
         angle_difference,
         visible
     )
+
+    draw_captured_message()
 
     pygame.display.flip()
 
