@@ -42,16 +42,23 @@ R2_RADIUS = 25
 
 r2_angle = 0
 
-ROTATION_SPEED = 45
+ROTATION_SPEED = 45       # Scanning speed (degrees/second)
+TRACKING_SPEED = 120      # Tracking speed (degrees/second)
+
 FOV_ANGLE = 60
 DETECTION_RANGE = 250
+
+# R2 operating states
+SCANNING = "SCANNING"
+TRACKING = "TRACKING"
+
+r2_state = SCANNING
 
 # --------------------------------------------------
 # 3. WALLS
 # --------------------------------------------------
 
-# Each wall is defined by two endpoints:
-# [ [x1, y1], [x2, y2] ]
+# Each wall has two endpoints: [[x1, y1], [x2, y2]]
 
 walls = [
     [[450, 160], [450, 260]],
@@ -62,7 +69,7 @@ walls = [
 ENDPOINT_RADIUS = 10
 WALL_SELECT_DISTANCE = 10
 
-# Variables used when dragging
+# Mouse interaction variables
 dragging_r1 = False
 
 active_wall = None
@@ -81,6 +88,7 @@ def draw_text(text, x, y, colour=WHITE):
 
 
 def clamp_r1(position):
+
     position[0] = max(
         ARENA.left + R1_RADIUS,
         min(position[0], ARENA.right - R1_RADIUS)
@@ -93,6 +101,7 @@ def clamp_r1(position):
 
 
 def distance_between_points(p1, p2):
+
     dx = p2[0] - p1[0]
     dy = p2[1] - p1[1]
 
@@ -117,7 +126,9 @@ def distance_to_wall(point, start, end):
     if length_squared == 0:
         return distance_between_points(point, start)
 
-    t = ((x - x1) * dx + (y - y1) * dy) / length_squared
+    t = (
+        (x - x1) * dx + (y - y1) * dy
+    ) / length_squared
 
     t = max(0, min(1, t))
 
@@ -240,35 +251,62 @@ def check_line_of_sight():
 
 
 # --------------------------------------------------
-# 7. DETECTION FUNCTION
+# 7. TARGET INFORMATION
 # --------------------------------------------------
 
-def check_detection():
+def get_target_info():
 
     dx = R1_POSITION[0] - R2_POSITION[0]
     dy = R1_POSITION[1] - R2_POSITION[1]
 
     distance = math.sqrt(dx ** 2 + dy ** 2)
 
-    target_angle = math.degrees(math.atan2(dy, dx))
+    target_angle = math.degrees(
+        math.atan2(dy, dx)
+    )
 
     angle_difference = (
         target_angle - r2_angle + 180
     ) % 360 - 180
 
-    within_range = distance <= DETECTION_RANGE
-
-    within_fov = abs(angle_difference) <= FOV_ANGLE / 2
-
     visible = check_line_of_sight()
 
-    detected = within_range and within_fov and visible
-
-    return detected, distance, angle_difference, visible
+    return distance, target_angle, angle_difference, visible
 
 
 # --------------------------------------------------
-# 8. DRAWING FUNCTIONS
+# 8. TRACKING FUNCTION
+# --------------------------------------------------
+
+def track_target(target_angle, delta_time):
+
+    global r2_angle
+
+    # Calculate shortest angular difference
+    difference = (
+        target_angle - r2_angle + 180
+    ) % 360 - 180
+
+    # Maximum rotation this frame
+    max_rotation = TRACKING_SPEED * delta_time
+
+    # Rotate towards target without overshooting
+    if abs(difference) <= max_rotation:
+
+        r2_angle = target_angle
+
+    else:
+
+        r2_angle += math.copysign(
+            max_rotation,
+            difference
+        )
+
+    r2_angle %= 360
+
+
+# --------------------------------------------------
+# 9. DRAWING FUNCTIONS
 # --------------------------------------------------
 
 def draw_cone():
@@ -280,8 +318,13 @@ def draw_cone():
 
     half_angle = FOV_ANGLE / 2
 
-    left_angle = math.radians(r2_angle - half_angle)
-    right_angle = math.radians(r2_angle + half_angle)
+    left_angle = math.radians(
+        r2_angle - half_angle
+    )
+
+    right_angle = math.radians(
+        r2_angle + half_angle
+    )
 
     left_point = (
         R2_POSITION[0] + DETECTION_RANGE * math.cos(left_angle),
@@ -309,7 +352,6 @@ def draw_walls():
         start = wall[0]
         end = wall[1]
 
-        # Highlight the selected wall
         if wall_index == active_wall:
             colour = YELLOW
             thickness = 6
@@ -325,7 +367,7 @@ def draw_walls():
             thickness
         )
 
-        # Draw handles at both endpoints
+        # Draw draggable endpoints
         for endpoint in wall:
 
             pygame.draw.circle(
@@ -345,10 +387,7 @@ def draw_walls():
 
 def draw_line_of_sight(visible):
 
-    if visible:
-        colour = GREEN
-    else:
-        colour = RED
+    colour = GREEN if visible else RED
 
     pygame.draw.line(
         screen,
@@ -361,10 +400,7 @@ def draw_line_of_sight(visible):
 
 def draw_robots(detected):
 
-    if detected:
-        r1_colour = GREEN
-    else:
-        r1_colour = BLUE
+    r1_colour = GREEN if detected else BLUE
 
     pygame.draw.circle(
         screen,
@@ -407,21 +443,28 @@ def draw_information(detected, distance, angle_difference, visible):
         status_colour = RED
 
     draw_text(
-        f"Detection: {status}",
+        f"Mode: {r2_state}",
         60,
+        10,
+        YELLOW
+    )
+
+    draw_text(
+        f"Detection: {status}",
+        270,
         10,
         status_colour
     )
 
     draw_text(
         f"Distance: {distance:.1f}",
-        270,
+        480,
         10
     )
 
     draw_text(
         f"Angle difference: {angle_difference:.1f}",
-        450,
+        650,
         10
     )
 
@@ -434,29 +477,29 @@ def draw_information(detected, distance, angle_difference, visible):
 
     draw_text(
         f"Line of sight: {visibility_text}",
-        700,
-        10,
+        60,
+        665,
         visibility_colour
     )
 
     draw_text(
         f"Walls: {len(walls)}",
-        60,
+        270,
         665
     )
 
     screen.blit(
         small_font.render(
-            "Drag white endpoints to reshape walls | Drag wall centre to move it | Right-click wall to delete",
+            "Drag endpoints to reshape walls | Drag wall centre to move | Right-click to delete",
             True,
             WHITE
         ),
-        (190, 668)
+        (380, 668)
     )
 
 
 # --------------------------------------------------
-# 9. MAIN SIMULATION LOOP
+# 10. MAIN SIMULATION LOOP
 # --------------------------------------------------
 
 running = True
@@ -468,7 +511,7 @@ while running:
     mouse_position = pygame.mouse.get_pos()
 
     # --------------------------------------------------
-    # EVENTS
+    # MOUSE AND WINDOW EVENTS
     # --------------------------------------------------
 
     for event in pygame.event.get():
@@ -476,12 +519,11 @@ while running:
         if event.type == pygame.QUIT:
             running = False
 
-        # LEFT MOUSE BUTTON PRESSED
         if event.type == pygame.MOUSEBUTTONDOWN:
 
             if event.button == 1:
 
-                # First priority: select R1
+                # Select R1 first
                 distance_to_r1 = distance_between_points(
                     mouse_position,
                     R1_POSITION
@@ -493,7 +535,7 @@ while running:
 
                 else:
 
-                    # Second priority: select wall endpoint
+                    # Select wall endpoint
                     endpoint_selection = find_wall_endpoint(
                         mouse_position
                     )
@@ -506,7 +548,7 @@ while running:
 
                     else:
 
-                        # Third priority: select wall body
+                        # Select wall body
                         wall_selection = find_wall_body(
                             mouse_position
                         )
@@ -523,7 +565,7 @@ while running:
                             active_endpoint = None
                             dragging_wall = False
 
-            # RIGHT MOUSE BUTTON: DELETE WALL
+            # Right-click to delete a wall
             if event.button == 3:
 
                 endpoint_selection = find_wall_endpoint(
@@ -548,7 +590,6 @@ while running:
                 active_endpoint = None
                 dragging_wall = False
 
-        # MOUSE MOVEMENT
         if event.type == pygame.MOUSEMOTION:
 
             if dragging_r1:
@@ -560,7 +601,7 @@ while running:
 
             elif active_wall is not None and active_endpoint is not None:
 
-                # Move one endpoint
+                # Move individual endpoint
                 walls[active_wall][active_endpoint] = [
                     max(ARENA.left, min(mouse_position[0], ARENA.right)),
                     max(ARENA.top, min(mouse_position[1], ARENA.bottom))
@@ -568,7 +609,7 @@ while running:
 
             elif dragging_wall and active_wall is not None:
 
-                # Move the entire wall
+                # Move entire wall
                 dx = mouse_position[0] - previous_mouse_position[0]
                 dy = mouse_position[1] - previous_mouse_position[1]
 
@@ -589,7 +630,6 @@ while running:
 
                 previous_mouse_position = mouse_position
 
-        # MOUSE BUTTON RELEASED
         if event.type == pygame.MOUSEBUTTONUP:
 
             if event.button == 1:
@@ -599,17 +639,60 @@ while running:
                 dragging_wall = False
 
     # --------------------------------------------------
-    # R2 ROTATION
+    # R2 SCANNING AND TRACKING
     # --------------------------------------------------
 
-    r2_angle += ROTATION_SPEED * delta_time
-    r2_angle %= 360
+    distance, target_angle, angle_difference, visible = get_target_info()
+
+    if r2_state == SCANNING:
+
+        # Rotate continuously while searching
+        r2_angle += ROTATION_SPEED * delta_time
+        r2_angle %= 360
+
+        # Recalculate after rotation
+        distance, target_angle, angle_difference, visible = get_target_info()
+
+        within_range = distance <= DETECTION_RANGE
+
+        within_fov = abs(angle_difference) <= FOV_ANGLE / 2
+
+        # Acquire R1 if all conditions are met
+        if within_range and within_fov and visible:
+
+            r2_state = TRACKING
+
+    elif r2_state == TRACKING:
+
+        within_range = distance <= DETECTION_RANGE
+
+        # Lose target if it is blocked or out of range
+        if not within_range or not visible:
+
+            r2_state = SCANNING
+
+        else:
+
+            # Gradually turn towards R1
+            track_target(target_angle, delta_time)
 
     # --------------------------------------------------
-    # DETECTION
+    # FINAL DETECTION STATUS
     # --------------------------------------------------
 
-    detected, distance, angle_difference, visible = check_detection()
+    distance, target_angle, angle_difference, visible = get_target_info()
+
+    if r2_state == TRACKING:
+
+        detected = True
+
+    else:
+
+        within_range = distance <= DETECTION_RANGE
+
+        within_fov = abs(angle_difference) <= FOV_ANGLE / 2
+
+        detected = within_range and within_fov and visible
 
     # --------------------------------------------------
     # DRAW EVERYTHING
