@@ -32,6 +32,7 @@ DARK_GREY = (70, 70, 70)
 
 BLUE = (50, 120, 255)
 RED = (230, 60, 60)
+GREEN = (50, 220, 100)
 
 # ==========================================
 # 4. ARENA SETTINGS
@@ -63,15 +64,11 @@ R1_POSITION = [250, 350]
 R2_RADIUS = 25
 R2_POSITION = [700, 350]
 
-
 # ==========================================
 # 6. R1 MOVEMENT SETTINGS
 # ==========================================
 
-# Determines whether R1 is currently being dragged
-
 r1_dragging = False
-
 
 # ==========================================
 # 7. R2 ROTATION SETTINGS
@@ -85,14 +82,12 @@ FOV_ANGLE = 60
 
 DETECTION_RANGE = 250
 
-
 # ==========================================
 # 8. FONTS
 # ==========================================
 
 font = pygame.font.SysFont("Arial", 22)
 small_font = pygame.font.SysFont("Arial", 16)
-
 
 # ==========================================
 # 9. DRAWING FUNCTIONS
@@ -109,11 +104,18 @@ def draw_arena():
     screen.blit(label, (ARENA_MARGIN, 15))
 
 
-def draw_r1():
+def draw_r1(detected):
+
+    # Change R1's colour depending on detection
+
+    if detected:
+        r1_colour = GREEN
+    else:
+        r1_colour = BLUE
 
     pygame.draw.circle(
         screen,
-        BLUE,
+        r1_colour,
         R1_POSITION,
         R1_RADIUS
     )
@@ -212,11 +214,7 @@ def draw_field_of_vision():
 
 def move_r1(mouse_position):
 
-    # Get mouse coordinates
-
     mouse_x, mouse_y = mouse_position
-
-    # Keep R1 inside the arena
 
     R1_POSITION[0] = max(
         arena.left + R1_RADIUS,
@@ -230,7 +228,100 @@ def move_r1(mouse_position):
 
 
 # ==========================================
-# 12. MAIN SIMULATION LOOP
+# 12. DETECTION ALGORITHM
+# ==========================================
+
+def check_detection():
+
+    # --------------------------------------
+    # CONDITION 1: DISTANCE
+    # --------------------------------------
+
+    dx = R1_POSITION[0] - R2_POSITION[0]
+    dy = R1_POSITION[1] - R2_POSITION[1]
+
+    # Calculate distance between R1 and R2
+
+    distance = math.sqrt(dx**2 + dy**2)
+
+    # Check whether R1 is within detection range
+
+    within_range = distance <= DETECTION_RANGE
+
+    # --------------------------------------
+    # CONDITION 2: ANGLE
+    # --------------------------------------
+
+    # Calculate direction from R2 towards R1
+
+    target_angle = math.degrees(math.atan2(dy, dx))
+
+    # Calculate difference between R2's heading
+    # and the direction towards R1
+
+    angle_difference = (
+        target_angle - r2_angle + 180
+    ) % 360 - 180
+
+    # Check whether R1 is inside the FOV
+
+    within_fov = abs(angle_difference) <= FOV_ANGLE / 2
+
+    # --------------------------------------
+    # FINAL DETECTION RESULT
+    # --------------------------------------
+
+    detected = within_range and within_fov
+
+    return detected, distance, angle_difference
+
+
+# ==========================================
+# 13. DRAW DETECTION INFORMATION
+# ==========================================
+
+def draw_detection_info(detected, distance, angle_difference):
+
+    # Detection status
+
+    if detected:
+        status_text = "DETECTED"
+        status_colour = GREEN
+    else:
+        status_text = "NOT DETECTED"
+        status_colour = RED
+
+    status_label = font.render(
+        status_text,
+        True,
+        status_colour
+    )
+
+    screen.blit(status_label, (750, 15))
+
+    # Display distance
+
+    distance_text = small_font.render(
+        f"Distance: {distance:.1f} px",
+        True,
+        WHITE
+    )
+
+    screen.blit(distance_text, (750, 45))
+
+    # Display angular difference
+
+    angle_text = small_font.render(
+        f"Angle difference: {angle_difference:.1f} deg",
+        True,
+        WHITE
+    )
+
+    screen.blit(angle_text, (750, 70))
+
+
+# ==========================================
+# 14. MAIN SIMULATION LOOP
 # ==========================================
 
 running = True
@@ -245,12 +336,8 @@ while running:
 
     for event in pygame.event.get():
 
-        # Close window
-
         if event.type == pygame.QUIT:
             running = False
-
-        # Left mouse button pressed
 
         if event.type == pygame.MOUSEBUTTONDOWN:
 
@@ -258,33 +345,22 @@ while running:
 
                 mouse_x, mouse_y = event.pos
 
-                # Calculate distance between mouse and R1
-
-                distance = math.sqrt(
+                distance_to_r1 = math.sqrt(
                     (mouse_x - R1_POSITION[0]) ** 2 +
                     (mouse_y - R1_POSITION[1]) ** 2
                 )
 
-                # Check whether mouse clicked on R1
-
-                if distance <= R1_RADIUS:
-
+                if distance_to_r1 <= R1_RADIUS:
                     r1_dragging = True
-
-        # Mouse is moving
 
         if event.type == pygame.MOUSEMOTION:
 
             if r1_dragging:
-
                 move_r1(event.pos)
-
-        # Left mouse button released
 
         if event.type == pygame.MOUSEBUTTONUP:
 
             if event.button == 1:
-
                 r1_dragging = False
 
     # --------------------------------------
@@ -296,6 +372,12 @@ while running:
     r2_angle %= 360
 
     # --------------------------------------
+    # CHECK DETECTION
+    # --------------------------------------
+
+    detected, distance, angle_difference = check_detection()
+
+    # --------------------------------------
     # DRAW EVERYTHING
     # --------------------------------------
 
@@ -303,15 +385,21 @@ while running:
 
     draw_field_of_vision()
 
-    draw_r1()
+    draw_r1(detected)
 
     draw_r2()
+
+    draw_detection_info(
+        detected,
+        distance,
+        angle_difference
+    )
 
     pygame.display.flip()
 
 
 # ==========================================
-# 13. CLOSE PYGAME
+# 15. CLOSE PYGAME
 # ==========================================
 
 pygame.quit()
