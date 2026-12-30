@@ -58,7 +58,6 @@ arena = pygame.Rect(
 R1_RADIUS = 18
 R1_POSITION = [250, 350]
 
-
 # R2: Security turret
 
 R2_RADIUS = 25
@@ -66,28 +65,29 @@ R2_POSITION = [700, 350]
 
 
 # ==========================================
-# 6. R2 ROTATION SETTINGS
+# 6. R1 MOVEMENT SETTINGS
 # ==========================================
 
-# Current direction of R2, in degrees
+# Determines whether R1 is currently being dragged
+
+r1_dragging = False
+
+
+# ==========================================
+# 7. R2 ROTATION SETTINGS
+# ==========================================
 
 r2_angle = 0
 
-# Rotation speed in degrees per second
-
 ROTATION_SPEED = 45
 
-# Total width of the field of vision
-
 FOV_ANGLE = 60
-
-# Maximum detection distance in pixels
 
 DETECTION_RANGE = 250
 
 
 # ==========================================
-# 7. FONTS
+# 8. FONTS
 # ==========================================
 
 font = pygame.font.SysFont("Arial", 22)
@@ -95,7 +95,7 @@ small_font = pygame.font.SysFont("Arial", 16)
 
 
 # ==========================================
-# 8. DRAWING FUNCTIONS
+# 9. DRAWING FUNCTIONS
 # ==========================================
 
 def draw_arena():
@@ -128,16 +128,12 @@ def draw_r1():
 
 def draw_r2():
 
-    # Draw the turret body
-
     pygame.draw.circle(
         screen,
         RED,
         R2_POSITION,
         R2_RADIUS
     )
-
-    # Draw a small line indicating the direction R2 is facing
 
     angle_radians = math.radians(r2_angle)
 
@@ -163,36 +159,24 @@ def draw_r2():
 
 
 # ==========================================
-# 9. FIELD OF VISION FUNCTION
+# 10. FIELD OF VISION FUNCTION
 # ==========================================
 
 def draw_field_of_vision():
 
-    # Half of the total field-of-vision angle
-
     half_angle = FOV_ANGLE / 2
-
-    # Calculate the two boundary angles
 
     left_angle = r2_angle - half_angle
     right_angle = r2_angle + half_angle
 
-    # Convert degrees into radians
-
     left_radians = math.radians(left_angle)
     right_radians = math.radians(right_angle)
-
-    # Calculate the left boundary point
 
     left_x = R2_POSITION[0] + DETECTION_RANGE * math.cos(left_radians)
     left_y = R2_POSITION[1] + DETECTION_RANGE * math.sin(left_radians)
 
-    # Calculate the right boundary point
-
     right_x = R2_POSITION[0] + DETECTION_RANGE * math.cos(right_radians)
     right_y = R2_POSITION[1] + DETECTION_RANGE * math.sin(right_radians)
-
-    # Define the three corners of the triangle
 
     cone_points = [
         R2_POSITION,
@@ -200,22 +184,16 @@ def draw_field_of_vision():
         (round(right_x), round(right_y))
     ]
 
-    # Create a transparent surface
-
     cone_surface = pygame.Surface(
         (WINDOW_WIDTH, WINDOW_HEIGHT),
         pygame.SRCALPHA
     )
-
-    # Draw a translucent cone
 
     pygame.draw.polygon(
         cone_surface,
         (255, 60, 60, 65),
         cone_points
     )
-
-    # Draw the boundary lines
 
     pygame.draw.lines(
         cone_surface,
@@ -225,20 +203,39 @@ def draw_field_of_vision():
         2
     )
 
-    # Display the cone on the main screen
-
     screen.blit(cone_surface, (0, 0))
 
 
 # ==========================================
-# 10. MAIN SIMULATION LOOP
+# 11. R1 MOVEMENT FUNCTION
+# ==========================================
+
+def move_r1(mouse_position):
+
+    # Get mouse coordinates
+
+    mouse_x, mouse_y = mouse_position
+
+    # Keep R1 inside the arena
+
+    R1_POSITION[0] = max(
+        arena.left + R1_RADIUS,
+        min(mouse_x, arena.right - R1_RADIUS)
+    )
+
+    R1_POSITION[1] = max(
+        arena.top + R1_RADIUS,
+        min(mouse_y, arena.bottom - R1_RADIUS)
+    )
+
+
+# ==========================================
+# 12. MAIN SIMULATION LOOP
 # ==========================================
 
 running = True
 
 while running:
-
-    # Calculate time passed since previous frame
 
     delta_time = clock.tick(60) / 1000
 
@@ -248,16 +245,53 @@ while running:
 
     for event in pygame.event.get():
 
+        # Close window
+
         if event.type == pygame.QUIT:
             running = False
+
+        # Left mouse button pressed
+
+        if event.type == pygame.MOUSEBUTTONDOWN:
+
+            if event.button == 1:
+
+                mouse_x, mouse_y = event.pos
+
+                # Calculate distance between mouse and R1
+
+                distance = math.sqrt(
+                    (mouse_x - R1_POSITION[0]) ** 2 +
+                    (mouse_y - R1_POSITION[1]) ** 2
+                )
+
+                # Check whether mouse clicked on R1
+
+                if distance <= R1_RADIUS:
+
+                    r1_dragging = True
+
+        # Mouse is moving
+
+        if event.type == pygame.MOUSEMOTION:
+
+            if r1_dragging:
+
+                move_r1(event.pos)
+
+        # Left mouse button released
+
+        if event.type == pygame.MOUSEBUTTONUP:
+
+            if event.button == 1:
+
+                r1_dragging = False
 
     # --------------------------------------
     # UPDATE R2 ROTATION
     # --------------------------------------
 
     r2_angle += ROTATION_SPEED * delta_time
-
-    # Keep angle between 0 and 360 degrees
 
     r2_angle %= 360
 
@@ -273,13 +307,11 @@ while running:
 
     draw_r2()
 
-    # Update display
-
     pygame.display.flip()
 
 
 # ==========================================
-# 11. CLOSE PYGAME
+# 13. CLOSE PYGAME
 # ==========================================
 
 pygame.quit()
