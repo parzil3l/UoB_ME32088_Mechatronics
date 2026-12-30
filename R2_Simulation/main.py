@@ -1,134 +1,365 @@
 
 import pygame
-import sys
 import math
-
-# ==========================================
-# 1. INITIALISE PYGAME
-# ==========================================
 
 pygame.init()
 
-# ==========================================
-# 2. WINDOW SETTINGS
-# ==========================================
+# --------------------------------------------------
+# 1. SETUP
+# --------------------------------------------------
 
-WINDOW_WIDTH = 1000
-WINDOW_HEIGHT = 700
+WIDTH = 1000
+HEIGHT = 700
 
-screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
-pygame.display.set_caption("R2 Security System Simulation")
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("R2 Security Simulation")
 
 clock = pygame.time.Clock()
+font = pygame.font.SysFont(None, 25)
+small_font = pygame.font.SysFont(None, 20)
 
-# ==========================================
-# 3. COLOURS
-# ==========================================
+ARENA = pygame.Rect(50, 50, 900, 600)
 
-WHITE = (255, 255, 255)
-BLACK = (0, 0, 0)
-GREY = (180, 180, 180)
+# Colours
+BACKGROUND = (30, 30, 35)
+WHITE = (240, 240, 240)
+BLUE = (40, 120, 255)
+GREEN = (40, 220, 80)
+RED = (230, 50, 50)
+YELLOW = (255, 210, 50)
+GREY = (130, 130, 130)
 DARK_GREY = (70, 70, 70)
 
-BLUE = (50, 120, 255)
-RED = (230, 60, 60)
-GREEN = (50, 220, 100)
-WALL_COLOUR = (130, 130, 140)
-WALL_BORDER = (210, 210, 220)
+# --------------------------------------------------
+# 2. ROBOT SETTINGS
+# --------------------------------------------------
 
-# ==========================================
-# 4. ARENA SETTINGS
-# ==========================================
-
-ARENA_MARGIN = 50
-
-ARENA_WIDTH = WINDOW_WIDTH - 2 * ARENA_MARGIN
-ARENA_HEIGHT = WINDOW_HEIGHT - 2 * ARENA_MARGIN
-
-arena = pygame.Rect(
-    ARENA_MARGIN,
-    ARENA_MARGIN,
-    ARENA_WIDTH,
-    ARENA_HEIGHT
-)
-
-# ==========================================
-# 5. ROBOT SETTINGS
-# ==========================================
-
-# R1: Target robot
-
-R1_RADIUS = 18
 R1_POSITION = [250, 350]
+R1_RADIUS = 18
 
-# R2: Security turret
-
-R2_RADIUS = 25
 R2_POSITION = [700, 350]
-
-# ==========================================
-# 6. R1 MOVEMENT SETTINGS
-# ==========================================
-
-r1_dragging = False
-
-# ==========================================
-# 7. WALL SETTINGS
-# ==========================================
-
-# Stores all the walls in the arena
-
-walls = []
-
-# Determines whether we are currently drawing a wall
-
-wall_drawing = False
-
-# Starting point of a new wall
-
-wall_start = None
-
-# Current preview of the wall
-
-wall_preview = None
-
-MIN_WALL_SIZE = 10
-
-# ==========================================
-# 8. R2 ROTATION SETTINGS
-# ==========================================
+R2_RADIUS = 25
 
 r2_angle = 0
 
 ROTATION_SPEED = 45
-
 FOV_ANGLE = 60
-
 DETECTION_RANGE = 250
 
-# ==========================================
-# 9. FONTS
-# ==========================================
+# --------------------------------------------------
+# 3. WALLS
+# --------------------------------------------------
 
-font = pygame.font.SysFont("Arial", 22)
-small_font = pygame.font.SysFont("Arial", 16)
+# Each wall is defined by two endpoints:
+# [ [x1, y1], [x2, y2] ]
 
-# ==========================================
-# 10. DRAWING FUNCTIONS
-# ==========================================
+walls = [
+    [[450, 160], [450, 260]],
+    [[500, 430], [650, 430]],
+    [[300, 500], [420, 500]]
+]
 
-def draw_arena():
+ENDPOINT_RADIUS = 10
+WALL_SELECT_DISTANCE = 10
 
-    screen.fill(DARK_GREY)
+# Variables used when dragging
+dragging_r1 = False
 
-    pygame.draw.rect(screen, WHITE, arena, 3)
+active_wall = None
+active_endpoint = None
+dragging_wall = False
 
-    label = font.render("SIMULATION ARENA", True, WHITE)
+previous_mouse_position = None
 
-    screen.blit(label, (ARENA_MARGIN, 15))
+# --------------------------------------------------
+# 4. GENERAL FUNCTIONS
+# --------------------------------------------------
+
+def draw_text(text, x, y, colour=WHITE):
+    surface = font.render(text, True, colour)
+    screen.blit(surface, (x, y))
 
 
-def draw_r1(detected):
+def clamp_r1(position):
+    position[0] = max(
+        ARENA.left + R1_RADIUS,
+        min(position[0], ARENA.right - R1_RADIUS)
+    )
+
+    position[1] = max(
+        ARENA.top + R1_RADIUS,
+        min(position[1], ARENA.bottom - R1_RADIUS)
+    )
+
+
+def distance_between_points(p1, p2):
+    dx = p2[0] - p1[0]
+    dy = p2[1] - p1[1]
+
+    return math.sqrt(dx ** 2 + dy ** 2)
+
+
+# --------------------------------------------------
+# 5. WALL SELECTION FUNCTIONS
+# --------------------------------------------------
+
+def distance_to_wall(point, start, end):
+
+    x, y = point
+    x1, y1 = start
+    x2, y2 = end
+
+    dx = x2 - x1
+    dy = y2 - y1
+
+    length_squared = dx ** 2 + dy ** 2
+
+    if length_squared == 0:
+        return distance_between_points(point, start)
+
+    t = ((x - x1) * dx + (y - y1) * dy) / length_squared
+
+    t = max(0, min(1, t))
+
+    closest_x = x1 + t * dx
+    closest_y = y1 + t * dy
+
+    return distance_between_points(
+        point,
+        (closest_x, closest_y)
+    )
+
+
+def find_wall_endpoint(mouse_position):
+
+    for wall_index, wall in enumerate(walls):
+
+        for endpoint_index, endpoint in enumerate(wall):
+
+            distance = distance_between_points(
+                mouse_position,
+                endpoint
+            )
+
+            if distance <= ENDPOINT_RADIUS + 3:
+                return wall_index, endpoint_index
+
+    return None
+
+
+def find_wall_body(mouse_position):
+
+    for wall_index, wall in enumerate(walls):
+
+        distance = distance_to_wall(
+            mouse_position,
+            wall[0],
+            wall[1]
+        )
+
+        if distance <= WALL_SELECT_DISTANCE:
+            return wall_index
+
+    return None
+
+
+# --------------------------------------------------
+# 6. LINE INTERSECTION FUNCTIONS
+# --------------------------------------------------
+
+def orientation(p, q, r):
+
+    value = (
+        (q[1] - p[1]) * (r[0] - q[0])
+        -
+        (q[0] - p[0]) * (r[1] - q[1])
+    )
+
+    if abs(value) < 0.000001:
+        return 0
+
+    if value > 0:
+        return 1
+
+    return 2
+
+
+def on_segment(p, q, r):
+
+    return (
+        min(p[0], r[0]) <= q[0] <= max(p[0], r[0])
+        and
+        min(p[1], r[1]) <= q[1] <= max(p[1], r[1])
+    )
+
+
+def segments_intersect(p1, p2, q1, q2):
+
+    o1 = orientation(p1, p2, q1)
+    o2 = orientation(p1, p2, q2)
+    o3 = orientation(q1, q2, p1)
+    o4 = orientation(q1, q2, p2)
+
+    if o1 != o2 and o3 != o4:
+        return True
+
+    if o1 == 0 and on_segment(p1, q1, p2):
+        return True
+
+    if o2 == 0 and on_segment(p1, q2, p2):
+        return True
+
+    if o3 == 0 and on_segment(q1, p1, q2):
+        return True
+
+    if o4 == 0 and on_segment(q1, p2, q2):
+        return True
+
+    return False
+
+
+def check_line_of_sight():
+
+    r2_point = tuple(R2_POSITION)
+    r1_point = tuple(R1_POSITION)
+
+    for wall in walls:
+
+        wall_start = tuple(wall[0])
+        wall_end = tuple(wall[1])
+
+        if segments_intersect(
+            r2_point,
+            r1_point,
+            wall_start,
+            wall_end
+        ):
+            return False
+
+    return True
+
+
+# --------------------------------------------------
+# 7. DETECTION FUNCTION
+# --------------------------------------------------
+
+def check_detection():
+
+    dx = R1_POSITION[0] - R2_POSITION[0]
+    dy = R1_POSITION[1] - R2_POSITION[1]
+
+    distance = math.sqrt(dx ** 2 + dy ** 2)
+
+    target_angle = math.degrees(math.atan2(dy, dx))
+
+    angle_difference = (
+        target_angle - r2_angle + 180
+    ) % 360 - 180
+
+    within_range = distance <= DETECTION_RANGE
+
+    within_fov = abs(angle_difference) <= FOV_ANGLE / 2
+
+    visible = check_line_of_sight()
+
+    detected = within_range and within_fov and visible
+
+    return detected, distance, angle_difference, visible
+
+
+# --------------------------------------------------
+# 8. DRAWING FUNCTIONS
+# --------------------------------------------------
+
+def draw_cone():
+
+    cone_surface = pygame.Surface(
+        (WIDTH, HEIGHT),
+        pygame.SRCALPHA
+    )
+
+    half_angle = FOV_ANGLE / 2
+
+    left_angle = math.radians(r2_angle - half_angle)
+    right_angle = math.radians(r2_angle + half_angle)
+
+    left_point = (
+        R2_POSITION[0] + DETECTION_RANGE * math.cos(left_angle),
+        R2_POSITION[1] + DETECTION_RANGE * math.sin(left_angle)
+    )
+
+    right_point = (
+        R2_POSITION[0] + DETECTION_RANGE * math.cos(right_angle),
+        R2_POSITION[1] + DETECTION_RANGE * math.sin(right_angle)
+    )
+
+    pygame.draw.polygon(
+        cone_surface,
+        (255, 50, 50, 50),
+        [R2_POSITION, left_point, right_point]
+    )
+
+    screen.blit(cone_surface, (0, 0))
+
+
+def draw_walls():
+
+    for wall_index, wall in enumerate(walls):
+
+        start = wall[0]
+        end = wall[1]
+
+        # Highlight the selected wall
+        if wall_index == active_wall:
+            colour = YELLOW
+            thickness = 6
+        else:
+            colour = GREY
+            thickness = 5
+
+        pygame.draw.line(
+            screen,
+            colour,
+            start,
+            end,
+            thickness
+        )
+
+        # Draw handles at both endpoints
+        for endpoint in wall:
+
+            pygame.draw.circle(
+                screen,
+                WHITE,
+                endpoint,
+                ENDPOINT_RADIUS
+            )
+
+            pygame.draw.circle(
+                screen,
+                DARK_GREY,
+                endpoint,
+                5
+            )
+
+
+def draw_line_of_sight(visible):
+
+    if visible:
+        colour = GREEN
+    else:
+        colour = RED
+
+    pygame.draw.line(
+        screen,
+        colour,
+        R2_POSITION,
+        R1_POSITION,
+        2
+    )
+
+
+def draw_robots(detected):
 
     if detected:
         r1_colour = GREEN
@@ -142,16 +373,6 @@ def draw_r1(detected):
         R1_RADIUS
     )
 
-    label = small_font.render("R1", True, WHITE)
-
-    screen.blit(
-        label,
-        (R1_POSITION[0] - 12, R1_POSITION[1] + 25)
-    )
-
-
-def draw_r2():
-
     pygame.draw.circle(
         screen,
         RED,
@@ -159,341 +380,84 @@ def draw_r2():
         R2_RADIUS
     )
 
-    angle_radians = math.radians(r2_angle)
+    # R2 heading direction
+    heading_angle = math.radians(r2_angle)
 
-    direction_length = 35
-
-    end_x = R2_POSITION[0] + direction_length * math.cos(angle_radians)
-    end_y = R2_POSITION[1] + direction_length * math.sin(angle_radians)
+    heading_end = (
+        R2_POSITION[0] + 35 * math.cos(heading_angle),
+        R2_POSITION[1] + 35 * math.sin(heading_angle)
+    )
 
     pygame.draw.line(
         screen,
         WHITE,
         R2_POSITION,
-        (round(end_x), round(end_y)),
-        4
-    )
-
-    label = small_font.render("R2", True, WHITE)
-
-    screen.blit(
-        label,
-        (R2_POSITION[0] - 12, R2_POSITION[1] + 30)
+        heading_end,
+        3
     )
 
 
-# ==========================================
-# 11. FIELD OF VISION FUNCTION
-# ==========================================
-
-def draw_field_of_vision():
-
-    half_angle = FOV_ANGLE / 2
-
-    left_angle = r2_angle - half_angle
-    right_angle = r2_angle + half_angle
-
-    left_radians = math.radians(left_angle)
-    right_radians = math.radians(right_angle)
-
-    left_x = R2_POSITION[0] + DETECTION_RANGE * math.cos(left_radians)
-    left_y = R2_POSITION[1] + DETECTION_RANGE * math.sin(left_radians)
-
-    right_x = R2_POSITION[0] + DETECTION_RANGE * math.cos(right_radians)
-    right_y = R2_POSITION[1] + DETECTION_RANGE * math.sin(right_radians)
-
-    cone_points = [
-        R2_POSITION,
-        (round(left_x), round(left_y)),
-        (round(right_x), round(right_y))
-    ]
-
-    cone_surface = pygame.Surface(
-        (WINDOW_WIDTH, WINDOW_HEIGHT),
-        pygame.SRCALPHA
-    )
-
-    pygame.draw.polygon(
-        cone_surface,
-        (255, 60, 60, 65),
-        cone_points
-    )
-
-    pygame.draw.lines(
-        cone_surface,
-        (255, 100, 100, 180),
-        False,
-        cone_points[1:] + cone_points[:2],
-        2
-    )
-
-    screen.blit(cone_surface, (0, 0))
-
-
-# ==========================================
-# 12. R1 MOVEMENT FUNCTION
-# ==========================================
-
-def move_r1(mouse_position):
-
-    mouse_x, mouse_y = mouse_position
-
-    R1_POSITION[0] = max(
-        arena.left + R1_RADIUS,
-        min(mouse_x, arena.right - R1_RADIUS)
-    )
-
-    R1_POSITION[1] = max(
-        arena.top + R1_RADIUS,
-        min(mouse_y, arena.bottom - R1_RADIUS)
-    )
-
-
-# ==========================================
-# 13. WALL CREATION FUNCTIONS
-# ==========================================
-
-def get_wall_rect(start, end):
-
-    # Find the top-left corner
-
-    left = min(start[0], end[0])
-    top = min(start[1], end[1])
-
-    # Calculate width and height
-
-    width = abs(end[0] - start[0])
-    height = abs(end[1] - start[1])
-
-    return pygame.Rect(left, top, width, height)
-
-
-def clamp_to_arena(position):
-
-    # Keep the mouse position inside the arena
-
-    x = max(arena.left, min(position[0], arena.right))
-    y = max(arena.top, min(position[1], arena.bottom))
-
-    return (x, y)
-
-
-def draw_walls():
-
-    # Draw all existing walls
-
-    for wall in walls:
-
-        pygame.draw.rect(
-            screen,
-            WALL_COLOUR,
-            wall
-        )
-
-        pygame.draw.rect(
-            screen,
-            WALL_BORDER,
-            wall,
-            2
-        )
-
-    # Draw wall preview while creating a wall
-
-    if wall_preview is not None:
-
-        pygame.draw.rect(
-            screen,
-            (180, 180, 100),
-            wall_preview,
-            2
-        )
-
-
-def create_wall(start, end):
-
-    wall = get_wall_rect(start, end)
-
-    # Only create walls larger than the minimum size
-
-    if wall.width >= MIN_WALL_SIZE and wall.height >= MIN_WALL_SIZE:
-
-        walls.append(wall)
-
-
-def delete_wall(mouse_position):
-
-    # Check walls in reverse order so the topmost
-    # wall is deleted first
-
-    for wall in reversed(walls):
-
-        if wall.collidepoint(mouse_position):
-
-            walls.remove(wall)
-
-            break
-
-
-# ==========================================
-# 14. LINE OF SIGHT FUNCTION
-# ==========================================
-
-def check_line_of_sight():
-
-    # Create a line from R2 to R1
-
-    start = R2_POSITION
-    end = R1_POSITION
-
-    # Check whether the line intersects any wall
-
-    for wall in walls:
-
-        intersection = wall.clipline(start, end)
-
-        # If an intersection exists, vision is blocked
-
-        if intersection:
-
-            return False
-
-    # No walls intersect the line
-
-    return True
-
-
-# ==========================================
-# 15. DETECTION ALGORITHM
-# ==========================================
-
-def check_detection():
-
-    # --------------------------------------
-    # CONDITION 1: DISTANCE
-    # --------------------------------------
-
-    dx = R1_POSITION[0] - R2_POSITION[0]
-    dy = R1_POSITION[1] - R2_POSITION[1]
-
-    distance = math.sqrt(dx**2 + dy**2)
-
-    within_range = distance <= DETECTION_RANGE
-
-    # --------------------------------------
-    # CONDITION 2: ANGLE
-    # --------------------------------------
-
-    target_angle = math.degrees(math.atan2(dy, dx))
-
-    angle_difference = (
-        target_angle - r2_angle + 180
-    ) % 360 - 180
-
-    within_fov = abs(angle_difference) <= FOV_ANGLE / 2
-
-    # --------------------------------------
-    # CONDITION 3: LINE OF SIGHT
-    # --------------------------------------
-
-    visible = check_line_of_sight()
-
-    # --------------------------------------
-    # FINAL DETECTION RESULT
-    # --------------------------------------
-
-    detected = within_range and within_fov and visible
-
-    return detected, distance, angle_difference, visible
-
-
-# ==========================================
-# 16. DRAW LINE OF SIGHT
-# ==========================================
-
-def draw_line_of_sight(visible):
-
-    if visible:
-        line_colour = GREEN
-    else:
-        line_colour = RED
-
-    pygame.draw.line(
-        screen,
-        line_colour,
-        R2_POSITION,
-        R1_POSITION,
-        2
-    )
-
-
-# ==========================================
-# 17. DETECTION INFORMATION
-# ==========================================
-
-def draw_detection_info(detected, distance, angle_difference, visible):
+def draw_information(detected, distance, angle_difference, visible):
 
     if detected:
-        status_text = "DETECTED"
+        status = "DETECTED"
         status_colour = GREEN
     else:
-        status_text = "NOT DETECTED"
+        status = "NOT DETECTED"
         status_colour = RED
 
-    status_label = font.render(
-        status_text,
-        True,
+    draw_text(
+        f"Detection: {status}",
+        60,
+        10,
         status_colour
     )
 
-    screen.blit(status_label, (750, 15))
-
-    distance_text = small_font.render(
-        f"Distance: {distance:.1f} px",
-        True,
-        WHITE
+    draw_text(
+        f"Distance: {distance:.1f}",
+        270,
+        10
     )
 
-    screen.blit(distance_text, (750, 45))
-
-    angle_text = small_font.render(
-        f"Angle difference: {angle_difference:.1f} deg",
-        True,
-        WHITE
+    draw_text(
+        f"Angle difference: {angle_difference:.1f}",
+        450,
+        10
     )
-
-    screen.blit(angle_text, (750, 70))
-
-    # Display line of sight status
 
     if visible:
-        visibility_text = "Line of sight: CLEAR"
+        visibility_text = "CLEAR"
         visibility_colour = GREEN
     else:
-        visibility_text = "Line of sight: BLOCKED"
+        visibility_text = "BLOCKED"
         visibility_colour = RED
 
-    visibility_label = small_font.render(
-        visibility_text,
-        True,
+    draw_text(
+        f"Line of sight: {visibility_text}",
+        700,
+        10,
         visibility_colour
     )
 
-    screen.blit(visibility_label, (750, 95))
-
-    # Display number of walls
-
-    wall_text = small_font.render(
-        f"Number of walls: {len(walls)}",
-        True,
-        WHITE
+    draw_text(
+        f"Walls: {len(walls)}",
+        60,
+        665
     )
 
-    screen.blit(wall_text, (750, 120))
+    screen.blit(
+        small_font.render(
+            "Drag white endpoints to reshape walls | Drag wall centre to move it | Right-click wall to delete",
+            True,
+            WHITE
+        ),
+        (190, 668)
+    )
 
 
-# ==========================================
-# 18. MAIN SIMULATION LOOP
-# ==========================================
+# --------------------------------------------------
+# 9. MAIN SIMULATION LOOP
+# --------------------------------------------------
 
 running = True
 
@@ -501,124 +465,174 @@ while running:
 
     delta_time = clock.tick(60) / 1000
 
-    # --------------------------------------
-    # CHECK USER INPUT
-    # --------------------------------------
+    mouse_position = pygame.mouse.get_pos()
+
+    # --------------------------------------------------
+    # EVENTS
+    # --------------------------------------------------
 
     for event in pygame.event.get():
 
         if event.type == pygame.QUIT:
             running = False
 
-        # LEFT CLICK: Select R1 or start drawing a wall
-
+        # LEFT MOUSE BUTTON PRESSED
         if event.type == pygame.MOUSEBUTTONDOWN:
 
             if event.button == 1:
 
-                mouse_x, mouse_y = event.pos
-
-                # Check if R1 was clicked
-
-                distance_to_r1 = math.sqrt(
-                    (mouse_x - R1_POSITION[0]) ** 2 +
-                    (mouse_y - R1_POSITION[1]) ** 2
+                # First priority: select R1
+                distance_to_r1 = distance_between_points(
+                    mouse_position,
+                    R1_POSITION
                 )
 
-                if distance_to_r1 <= R1_RADIUS:
+                if distance_to_r1 <= R1_RADIUS + 5:
 
-                    r1_dragging = True
+                    dragging_r1 = True
 
-                elif arena.collidepoint(event.pos):
+                else:
 
-                    # Start creating a wall
+                    # Second priority: select wall endpoint
+                    endpoint_selection = find_wall_endpoint(
+                        mouse_position
+                    )
 
-                    wall_drawing = True
+                    if endpoint_selection is not None:
 
-                    wall_start = clamp_to_arena(event.pos)
+                        active_wall, active_endpoint = endpoint_selection
 
-        # RIGHT CLICK: Delete a wall
+                        dragging_wall = False
 
-        if event.type == pygame.MOUSEBUTTONDOWN:
+                    else:
 
+                        # Third priority: select wall body
+                        wall_selection = find_wall_body(
+                            mouse_position
+                        )
+
+                        if wall_selection is not None:
+
+                            active_wall = wall_selection
+                            dragging_wall = True
+                            previous_mouse_position = mouse_position
+
+                        else:
+
+                            active_wall = None
+                            active_endpoint = None
+                            dragging_wall = False
+
+            # RIGHT MOUSE BUTTON: DELETE WALL
             if event.button == 3:
 
-                delete_wall(event.pos)
-
-        # MOUSE MOVEMENT
-
-        if event.type == pygame.MOUSEMOTION:
-
-            if r1_dragging:
-
-                move_r1(event.pos)
-
-            elif wall_drawing:
-
-                current_position = clamp_to_arena(event.pos)
-
-                wall_preview = get_wall_rect(
-                    wall_start,
-                    current_position
+                endpoint_selection = find_wall_endpoint(
+                    mouse_position
                 )
 
-        # MOUSE BUTTON RELEASED
+                if endpoint_selection is not None:
 
+                    wall_index = endpoint_selection[0]
+                    walls.pop(wall_index)
+
+                else:
+
+                    wall_selection = find_wall_body(
+                        mouse_position
+                    )
+
+                    if wall_selection is not None:
+                        walls.pop(wall_selection)
+
+                active_wall = None
+                active_endpoint = None
+                dragging_wall = False
+
+        # MOUSE MOVEMENT
+        if event.type == pygame.MOUSEMOTION:
+
+            if dragging_r1:
+
+                R1_POSITION[0] = mouse_position[0]
+                R1_POSITION[1] = mouse_position[1]
+
+                clamp_r1(R1_POSITION)
+
+            elif active_wall is not None and active_endpoint is not None:
+
+                # Move one endpoint
+                walls[active_wall][active_endpoint] = [
+                    max(ARENA.left, min(mouse_position[0], ARENA.right)),
+                    max(ARENA.top, min(mouse_position[1], ARENA.bottom))
+                ]
+
+            elif dragging_wall and active_wall is not None:
+
+                # Move the entire wall
+                dx = mouse_position[0] - previous_mouse_position[0]
+                dy = mouse_position[1] - previous_mouse_position[1]
+
+                for endpoint in walls[active_wall]:
+
+                    endpoint[0] += dx
+                    endpoint[1] += dy
+
+                    endpoint[0] = max(
+                        ARENA.left,
+                        min(endpoint[0], ARENA.right)
+                    )
+
+                    endpoint[1] = max(
+                        ARENA.top,
+                        min(endpoint[1], ARENA.bottom)
+                    )
+
+                previous_mouse_position = mouse_position
+
+        # MOUSE BUTTON RELEASED
         if event.type == pygame.MOUSEBUTTONUP:
 
             if event.button == 1:
 
-                # Stop dragging R1
+                dragging_r1 = False
+                active_endpoint = None
+                dragging_wall = False
 
-                r1_dragging = False
-
-                # Finish drawing wall
-
-                if wall_drawing:
-
-                    wall_end = clamp_to_arena(event.pos)
-
-                    create_wall(
-                        wall_start,
-                        wall_end
-                    )
-
-                    wall_drawing = False
-
-                    wall_start = None
-                    wall_preview = None
-
-    # --------------------------------------
-    # UPDATE R2 ROTATION
-    # --------------------------------------
+    # --------------------------------------------------
+    # R2 ROTATION
+    # --------------------------------------------------
 
     r2_angle += ROTATION_SPEED * delta_time
-
     r2_angle %= 360
 
-    # --------------------------------------
-    # CHECK DETECTION
-    # --------------------------------------
+    # --------------------------------------------------
+    # DETECTION
+    # --------------------------------------------------
 
     detected, distance, angle_difference, visible = check_detection()
 
-    # --------------------------------------
+    # --------------------------------------------------
     # DRAW EVERYTHING
-    # --------------------------------------
+    # --------------------------------------------------
 
-    draw_arena()
+    screen.fill(BACKGROUND)
 
-    draw_field_of_vision()
+    pygame.draw.rect(
+        screen,
+        WHITE,
+        ARENA,
+        2
+    )
+
+    draw_cone()
 
     draw_walls()
 
     draw_line_of_sight(visible)
 
-    draw_r1(detected)
+    draw_robots(detected)
 
-    draw_r2()
-
-    draw_detection_info(
+    draw_information(
         detected,
         distance,
         angle_difference,
@@ -628,9 +642,4 @@ while running:
     pygame.display.flip()
 
 
-# ==========================================
-# 19. CLOSE PYGAME
-# ==========================================
-
 pygame.quit()
-sys.exit()
